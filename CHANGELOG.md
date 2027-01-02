@@ -6,6 +6,7 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 ### Added
 
+- A recipe without input or output runs if it takes power or gives heat, for a lighting or a heater. Content files accept it too. Saves move to format 15; formats 1 to 14 still load.
 - `sim_core`: simulated dates and durations in nanoseconds, and an agenda ordered by date, phase, priority, identifier and sequence.
 - `sim_engine`: periodic systems, dated commands to enable or suspend them, pause, single step, resume, rational speed and direct run to a date.
 - `simwright`: one library that gives access to all the others.

@@ -308,7 +308,8 @@ Le format 7 ajoute l’usure et l’entretien. Le format 8 ajoute le changement 
 Le format 9 ajoute les arrivages au hasard. Le format 10 ajoute les circuits thermiques et la chaleur des recettes. Le format 11 ajoute les recharges
 prises sur la puissance commune. Le format 12 ajoute les marchés.
 Le format 13 ajoute les observateurs et leurs observations. Le format 14 ajoute les seuils surveillés et les commandes
-de capacité et de batterie.
+de capacité et de batterie. Le format 15 accepte un cycle sans engagement sur les stocks, pour une recette sans entrée
+ni sortie qui prend de la puissance ou donne de la chaleur (éclairage, chauffage).
 
 **Décision du 2 janvier 2027, seuils et jauges.** Les stocks gardent des marches, sans débit continu : une machine à
 cycles de 60 s coûte 28 801 événements et 5 ms pour dix jours simulés. Un seuil donne un événement à sa date exacte.

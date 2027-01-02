@@ -3,7 +3,7 @@
 
 use sim_engine::{Command, Engine, Error, Event, Random, SimDuration, SimTime};
 use sim_industry::{Battery, BatteryId, Blocked, MachineId, Recipe, Status};
-use sim_resources::{InventoryId, ResourceId};
+use sim_resources::{InventoryId, Refusal, ResourceId};
 use sim_units::{Energy, Power};
 
 const SECOND: u64 = 1_000_000_000;
@@ -330,4 +330,84 @@ fn every_joule_is_accounted_for() {
         let left = sum(&mut batteries.iter().map(|(id, _)| whole.battery(*id).unwrap().charge));
         assert_eq!(given, sum(&mut worked.into_iter()) + left, "seed {seed}");
     }
+}
+
+/// Un service ne touche à aucun stock. Il se comporte comme une machine qui prend puis rend
+/// un jeton dont elle dispose toujours : même dates, mêmes causes d'arrêt, même énergie.
+#[test]
+fn a_service_runs_like_a_machine_with_its_own_token() {
+    let play = |token: bool| {
+        let mut ship = ship(Some(100));
+        let battery = ship.battery(3_000, 500, 30, 2);
+        let token = if token {
+            vec![(ResourceId(2), 1)]
+        } else {
+            Vec::new()
+        };
+        ship.engine
+            .stores_mut()
+            .open(ship.hold, ResourceId(2), 9, 3)
+            .unwrap();
+        let mut service = |power, seconds, priority| {
+            let recipe = Recipe {
+                inputs: token.clone(),
+                outputs: token.clone(),
+                duration: SimDuration::from_secs(seconds).unwrap(),
+                power: watts(power),
+                heat: None,
+            };
+            let id = ship.engine.add_machine(recipe, ship.hold, ship.hold);
+            ship.engine.set_priority(id, priority).unwrap();
+            id
+        };
+        let (light, heater, pump) = (service(20, 60, 0), service(50, 7, 3), service(90, 5, 4));
+        ship.engine.set_battery(pump, Some(battery)).unwrap();
+        ship.machine(40, 1);
+        ship.submit(
+            33,
+            Command::SetPowerLimit {
+                limit: Some(watts(65)),
+            },
+        );
+        ship.submit(200, Command::SetMachine(light, false));
+        ship.submit(300, Command::SetPowerLimit { limit: None });
+        // La batterie se remplit parfois entre deux secondes : les dates restent en nanosecondes.
+        let mut events = Vec::new();
+        ship.engine
+            .run_until(SimTime(600 * SECOND), |at, event| events.push((at, event)))
+            .unwrap();
+        let energy = ship.engine.energy_used();
+        (events, energy, [light, heater, pump])
+    };
+    let (events, energy, services) = play(false);
+    assert_eq!((events.clone(), energy, services), play(true));
+    for id in services {
+        assert!(events.iter().any(|(_, event)| *event == Event::Finished(id)));
+    }
+    let short =
+        |event: &Event| matches!(event, Event::Blocked(id, Blocked::Power { .. }) if *id == services[1]);
+    assert!(events.iter().any(|(_, event)| short(event)));
+}
+
+/// Sans stock, sans puissance et sans chaleur, une recette est un oubli : elle reste refusée.
+#[test]
+fn a_recipe_that_does_nothing_is_refused() {
+    let mut ship = ship(None);
+    let mut add = |heat| {
+        let recipe = Recipe {
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            duration: SimDuration::from_secs(10).unwrap(),
+            power: Power::default(),
+            heat,
+        };
+        ship.engine.add_machine(recipe, ship.hold, ship.hold)
+    };
+    let (idle, cold, warm) = (add(None), add(Some(Power::default())), add(Some(watts(5))));
+    let events = ship.run(10);
+    for id in [idle, cold] {
+        let refused = Event::Blocked(id, Blocked::Stores(Refusal::ZeroAmount));
+        assert!(events.contains(&(0, refused)), "{events:?}");
+    }
+    assert!(events.contains(&(10, Event::Finished(warm))));
 }

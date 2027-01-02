@@ -25,6 +25,9 @@ pub const LOCALES: &[&str] = &[
 ];
 
 /// Transformation d'entrées en sorties. Les quantités sont en unités de stock.
+///
+/// Sans entrée ni sortie, une recette qui prend de la puissance ou donne de la chaleur
+/// tourne quand même : un éclairage, un chauffage. Sans rien de tout cela, elle est refusée.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Recipe {
@@ -194,6 +197,14 @@ struct Work {
 impl Recipe {
     fn released_heat(&self) -> Power {
         self.heat.unwrap_or(self.power)
+    }
+
+    /// Ne touche à aucun stock, mais prend de la puissance ou donne de la chaleur.
+    fn is_service(&self) -> bool {
+        let none = Power::default();
+        self.inputs.is_empty()
+            && self.outputs.is_empty()
+            && (self.power != none || self.released_heat() != none)
     }
 
     /// Présente chaque ressource citée, pour la lire ou la renuméroter.
@@ -383,7 +394,8 @@ fn respects(inputs: &[Line], stores: &Stores, kept: &Kept) -> Result<(), Refusal
 struct Job {
     since: SimTime,
     until: SimTime,
-    reservation: ReservationId,
+    /// Absent quand la recette ne touche à aucun stock.
+    reservation: Option<ReservationId>,
     /// Source de ce cycle, même si la machine en a changé depuis.
     battery: Option<BatteryId>,
     /// Circuit de ce cycle, même si la machine en a changé depuis.
@@ -518,7 +530,9 @@ impl From<WorkImage> for Work {
 #[serde(deny_unknown_fields)]
 struct JobImage {
     since: SimTime,
-    reservation: ReservationId,
+    // Toujours présent dans les sauvegardes de version 1 à 14.
+    #[serde(default)]
+    reservation: Option<ReservationId>,
     #[serde(default)]
     battery: Option<BatteryId>,
     // Absent des sauvegardes de version 1 à 9.
@@ -1237,8 +1251,10 @@ impl Factory {
                     let work = machine.work(job.maintenance);
                     job.since <= now
                         && now < job.until
-                        && seen.insert(job.reservation)
-                        && stores.holds(job.reservation, &work.inputs, &work.outputs)
+                        && job.reservation.map_or_else(
+                            || work.recipe.is_service(),
+                            |id| seen.insert(id) && stores.holds(id, &work.inputs, &work.outputs),
+                        )
                 })
             })
     }
@@ -1340,8 +1356,10 @@ impl Factory {
                 });
             }
             // L'engagement appartient à cette machine et ne se clôt qu'ici.
-            let closed = stores.complete(job.reservation);
-            debug_assert!(closed.is_ok(), "{closed:?}");
+            if let Some(reservation) = job.reservation {
+                let closed = stores.complete(reservation);
+                debug_assert!(closed.is_ok(), "{closed:?}");
+            }
             if let Some(next) = machine.next.take() {
                 machine.work = next;
             }
@@ -1440,7 +1458,10 @@ impl Factory {
                     {
                         return Err(Blocked::Overflow);
                     }
-                    let reservation = stores.reserve(inputs, outputs).map_err(Blocked::Stores)?;
+                    let reservation = (!recipe.is_service())
+                        .then(|| stores.reserve(inputs, outputs))
+                        .transpose()
+                        .map_err(Blocked::Stores)?;
                     Ok((until, source, reservation))
                 });
             match plan {
@@ -1621,10 +1642,12 @@ impl Supply {
         stores: &Stores,
         kept: &Kept,
     ) -> Result<(), Blocked> {
-        stores
-            .check(inputs, outputs)
-            .and_then(|()| respects(inputs, stores, kept))
-            .map_err(Blocked::Stores)?;
+        if !recipe.is_service() {
+            stores
+                .check(inputs, outputs)
+                .and_then(|()| respects(inputs, stores, kept))
+                .map_err(Blocked::Stores)?;
+        }
         let needed = recipe.power.during(recipe.duration);
         match *self {
             Self::Battery(free) if needed > free => Err(Blocked::Battery { needed, free }),
