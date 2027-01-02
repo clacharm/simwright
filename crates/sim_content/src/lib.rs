@@ -354,7 +354,10 @@ impl Reader<'_> {
         };
         let inputs = self.amounts(table, path, "inputs");
         let outputs = self.amounts(table, path, "outputs");
-        if !table.contains_key("inputs") && !table.contains_key("outputs") {
+        // Une recette vide doit au moins prendre de la puissance ou donner de la chaleur.
+        let none = Power::default();
+        let idle = power == Some(none) && heat.is_some_and(|heat| heat.unwrap_or(none) == none);
+        if idle && !table.contains_key("inputs") && !table.contains_key("outputs") {
             self.report(at, &join(path, "outputs"), Problem::Missing);
         }
         let draft = Draft {

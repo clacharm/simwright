@@ -6,7 +6,7 @@ use sim_engine::{
     Alarm, Command, Engine, Event, Lot, Market, PriceStep, Prices, Random, Side, SimDuration, SimTime,
     Source, Subject, SystemId, Trade,
 };
-use sim_industry::{Battery, Circuit, CoolingStep, HeatLink, MachineId, Maintenance, Status};
+use sim_industry::{Battery, Circuit, CoolingStep, HeatLink, MachineId, Maintenance, Recipe, Status};
 use sim_localization::Translations;
 use sim_persistence::{Error, LOCALES, load, save, write_file};
 use sim_resources::{InventoryId, Line, ResourceId};
@@ -350,7 +350,7 @@ fn a_truncated_save_is_always_refused() {
 
 #[test]
 fn another_version_is_refused_before_its_content() {
-    for version in [0, 15] {
+    for version in [0, 16] {
         let text = format!("schema_version = {version}\nsomething = \"new\"");
         assert_eq!(load(&text, &base()), Err(Error::Version(version)));
     }
@@ -362,7 +362,7 @@ fn a_save_of_version_1_still_loads() {
     run(&mut engine, 155);
     let text = save(&engine, &base(), "").unwrap();
     let old = text
-        .replace("schema_version = 14", "schema_version = 1")
+        .replace("schema_version = 15", "schema_version = 1")
         .replace("priority = 0\n", "")
         .replace("keep_inputs = false\n", "")
         .replace("spaces = []\n", "")
@@ -922,4 +922,38 @@ fn watched_levels_are_saved() {
         panic!("a stock is expected");
     };
     assert_eq!(Some(resource), larger.resource_id("shop:wood"));
+}
+
+#[test]
+fn a_service_is_saved_at_any_moment() {
+    let mut world = shop();
+    let light = Recipe {
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        duration: SimDuration::from_secs(7).unwrap(),
+        power: Power::from_watts(20).unwrap(),
+        heat: None,
+    };
+    let place = world.engine.stores_mut().add_inventory().unwrap();
+    let light = world.engine.add_machine(light, place, place);
+    let mut resumed = world.engine.clone();
+    for second in 1..=30 {
+        let expected = run(&mut world.engine, second);
+        assert_eq!(run(&mut resumed, second), expected);
+        resumed = reload(&resumed);
+        assert_eq!(resumed, world.engine, "{second}");
+    }
+    assert!(matches!(
+        world.engine.machine(light),
+        Some(Status::Running { .. })
+    ));
+
+    // Un cycle qui touche aux stocks ne peut pas avoir perdu son engagement.
+    let text = save(&world.engine, &base(), "").unwrap();
+    let broken = text.replacen("\nreservation = 3\n", "\n", 1);
+    assert_ne!(broken, text);
+    let Err(Error::Invalid(detail)) = load(&broken, &base()) else {
+        panic!("a cycle without its reservation was accepted");
+    };
+    assert!(detail.contains("reservation"), "{detail}");
 }

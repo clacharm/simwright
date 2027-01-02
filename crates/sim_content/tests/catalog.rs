@@ -251,3 +251,22 @@ fn a_recipe_may_give_another_heat_than_its_power() {
     assert_eq!(load("heat_w = 0"), Ok(Some(sim_units::Power::default())));
     assert!(load("heat_w = -1").unwrap_err()[0].path.ends_with("heat_w"));
 }
+
+#[test]
+fn a_recipe_without_resources_needs_power_or_heat() {
+    let load = |extra: &str| {
+        let text =
+            format!("schema_version = 1\n[[recipes]]\nid = \"a:light\"\nduration_seconds = 60\n{extra}");
+        Catalog::load([("a.toml", text.as_str())])
+            .map(|found| found.recipe("a:light").unwrap().inputs.len())
+            .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())
+    };
+    assert_eq!(load("power_w = 200"), Ok(0));
+    assert_eq!(load("heat_w = 200"), Ok(0));
+    assert_eq!(load("power_w = 200\nheat_w = 0"), Ok(0));
+    for nothing in ["", "power_w = 0", "power_w = 0\nheat_w = 0"] {
+        let expected = "a.toml:2: recipes[0].outputs: missing field".to_owned();
+        assert_eq!(load(nothing), Err(vec![expected]), "{nothing}");
+    }
+    assert_eq!(load("power_w = -1").unwrap_err().len(), 1);
+}

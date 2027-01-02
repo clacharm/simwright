@@ -261,7 +261,7 @@ assert_eq!(errors[1].to_string(), "docks.toml:4: dock[0].position_km: expected t
 
 The tables are those of the `toml` crate. To name their types in your own functions, depend on the same major version as the engine.
 
-A recipe may use resources of another file. `power_w` is optional, and so is `heat_w`: see [Heat](#heat). `resources` and `recipes` list every definition in the order of the keys. A `ResourceId` may change when the content changes. In your own files, save the keys, never these identifiers.
+A recipe may use resources of another file. `power_w` is optional, and so is `heat_w`: see [Heat](#heat). With a power or a heat, `inputs` and `outputs` may both be absent, for a lighting or a heater. `resources` and `recipes` list every definition in the order of the keys. A `ResourceId` may change when the content changes. In your own files, save the keys, never these identifiers.
 
 ## Run machines
 
@@ -321,6 +321,7 @@ engine.submit(SimTime(70_000_000_000), Command::SetMachine(saw, false)).unwrap()
   - What the cycle gives back to the same inventory, such as a tool, is not kept.
   - Nothing is reserved in `Stores`: `balance` still counts these pieces as free, and a transfer may take them.
   - If a piece never arrives, the others stay kept. Turn the setting off to release them.
+- For a lighting, a heater or any other constant load, leave `inputs` and `outputs` empty and give a power: the machine takes its power and gives its heat, and touches no stock. It follows the same rules as the others, such as priority, battery and `Blocked::Power`. The load is there only while a cycle runs: choose a duration as long as the delay you accept after `Command::SetMachine(machine, false)`, because each cycle costs two events. Without stock, power or heat, a recipe is refused: `Blocked::Stores(Refusal::ZeroAmount)`.
 - To share one tool or one worker between machines, make it a resource: each recipe takes 1 and gives 1 back. Give it a capacity of one more than the number you own, because the tool is still there while its return is promised.
 - `set_energy_budget` limits the total energy since the start. A cycle starts only if the whole cycle fits. `power_used` gives the power taken now.
 
@@ -604,7 +605,7 @@ assert_eq!(engine.wear(drill).unwrap().cycles, 0);
 - With `repair`, a maintenance that starts once the limit is reached uses this other recipe: longer, or with more parts. The choice is made when the maintenance starts, so a request made during the last cycle before the limit is a repair.
 - A stopped machine, or one whose cycles are finished, can be maintained. It does not start working again.
 - During a maintenance, the status is `Status::Maintenance`. It uses the same supply as the machine, common or battery, and does not count in `set_cycles`.
-- The recipe of a maintenance may come from a catalogue, like any other. It needs at least one input or one output.
+- The recipe of a maintenance may come from a catalogue, like any other. Like any recipe, it needs an input, an output, a power or a heat.
 - `wear` gives the cycles since the last maintenance and the limit, `None` for a machine that does not wear out. `set_maintenance` starts again from the `wear` you give, and is refused during a maintenance.
 - To repair without waiting for a player, react to `Blocked::Worn`, or plan the command in advance.
 
